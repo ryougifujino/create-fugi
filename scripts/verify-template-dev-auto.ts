@@ -74,7 +74,7 @@ export async function verifyTemplates(templates: RunnableTemplate[], skipped: st
   }
 }
 
-async function verifyTemplate(template: RunnableTemplate, startTemplateDev: StartTemplateDev, pnpmCommand: string, runSignal: AbortSignal) {
+export async function verifyTemplate(template: RunnableTemplate, startTemplateDev: StartTemplateDev, pnpmCommand: string, runSignal: AbortSignal) {
   if (template.name === 'cli') {
     const { stdout } = await execFileAsync(pnpmCommand, ['--silent', 'dev', 'hello', 'Ada'], {
       cwd: template.absolutePath,
@@ -92,6 +92,14 @@ async function verifyTemplate(template: RunnableTemplate, startTemplateDev: Star
 
   const electron = check.startsWith('electron-');
   const api = check.endsWith('-api');
+  if (electron) {
+    console.log('  Preparing Electron binary…');
+    await execFileAsync(pnpmCommand, ['exec', 'install-electron'], {
+      cwd: path.join(template.absolutePath, 'apps', 'desktop'),
+      signal: runSignal,
+    });
+  }
+
   const port = api ? await findFreePort() : null;
   const apiOrigin = api ? `http://localhost:${port}` : null;
   const profile = electron ? await mkdtemp(path.join(tmpdir(), 'fugi-verify-electron-')) : null;

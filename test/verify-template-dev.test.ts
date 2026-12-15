@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { verifyTemplate } from '../scripts/verify-template-dev-auto.ts';
 import {
   findRunningProcessGroups,
   renderDashboard,
@@ -87,4 +92,31 @@ test('tracks nested dev process groups after pnpm exits and its children are rep
     running,
   );
   assert.deepEqual(remaining, new Set([102, 103]));
+});
+
+test('auto verification installs Electron before starting the 60 second dev timeout', async (context) => {
+  const absolutePath = await mkdtemp(path.join(tmpdir(), 'fugi-electron-'));
+  context.after(() => rm(absolutePath, { recursive: true, force: true }));
+  const desktop = path.join(absolutePath, 'apps', 'desktop');
+  await mkdir(desktop, { recursive: true });
+  // Use `node exec install-electron` in place of pnpm so the test needs no network.
+  await writeFile(path.join(desktop, 'exec'), "require('node:fs').writeFileSync(process.argv[2], 'done');");
+
+  const events: string[] = [];
+  const timeout = AbortSignal.timeout;
+  context.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    if (existsSync(path.join(desktop, 'install-electron'))) events.push('installed');
+    events.push(`timeout ${ms}`);
+    return timeout(ms);
+  });
+  const template = { name: 'mono-electron-react', absolutePath, devCommand: 'dev' };
+  const startDev = () => {
+    events.push('dev');
+    throw new Error('Stop before opening a real window');
+  };
+  await assert.rejects(
+    verifyTemplate(template, startDev, process.execPath, new AbortController().signal),
+    /Stop before opening a real window/,
+  );
+  assert.deepEqual(events, ['installed', 'timeout 60000', 'dev']);
 });
