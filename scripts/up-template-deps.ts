@@ -4,8 +4,16 @@ import { glob, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import chalk from 'chalk';
 import ora from 'ora';
+import {
+  color,
+  formatDuration,
+  pluralize,
+  renderTuiHeader,
+  renderTuiPanel,
+  renderTuiTemplateHeader,
+  writeTuiLine,
+} from './template-tui.ts';
 import { syncElectronDevScripts } from './sync-electron-dev.ts';
 
 type ScriptLabels = Map<string, Set<string>>;
@@ -64,16 +72,6 @@ const depsValidationScriptWhitelist = [
   'test',
   'build',
 ];
-
-const color = {
-  heading: chalk.bold.cyan,
-  subheading: chalk.bold.blue,
-  info: chalk.cyan,
-  success: chalk.green,
-  warning: chalk.yellow,
-  error: chalk.red,
-  muted: chalk.gray,
-};
 
 let logStream: WriteStream | null = null;
 
@@ -141,83 +139,6 @@ function logBufferedOutputToConsole(output: string, useStderr = false) {
   if (!output.endsWith('\n')) {
     writeConsole('\n', useStderr);
   }
-}
-
-function writeTuiLine(message = '') {
-  writeConsole(`${message}\n`, true);
-}
-
-function visibleLength(message: string) {
-  return stripAnsi(message).length;
-}
-
-function fitTuiText(message: string, width: number) {
-  if (visibleLength(message) <= width) {
-    return message;
-  }
-
-  return `${stripAnsi(message).slice(0, Math.max(0, width - 1))}…`;
-}
-
-function padTuiText(message: string, width: number) {
-  const fittedMessage = fitTuiText(message, width);
-  return `${fittedMessage}${' '.repeat(Math.max(0, width - visibleLength(fittedMessage)))}`;
-}
-
-function renderTuiPanel(title: string, rows: string[], borderColor = color.info) {
-  const availableWidth = Math.max(36, (process.stderr.columns ?? 80) - 4);
-  const desiredWidth = Math.max(
-    visibleLength(title) + 1,
-    36,
-    ...rows.map((row) => visibleLength(row)),
-  );
-  const contentWidth = Math.min(availableWidth, desiredWidth);
-  const fittedTitle = fitTuiText(title, contentWidth - 1);
-  const topRule = '─'.repeat(Math.max(0, contentWidth - visibleLength(fittedTitle) - 1));
-
-  writeTuiLine(borderColor(`╭─ ${fittedTitle} ${topRule}╮`));
-  for (const row of rows) {
-    writeTuiLine(
-      `${borderColor('│')} ${padTuiText(row, contentWidth)} ${borderColor('│')}`,
-    );
-  }
-  writeTuiLine(borderColor(`╰${'─'.repeat(contentWidth + 2)}╯`));
-}
-
-function pluralize(count: number, singular: string, plural = `${singular}s`) {
-  return `${count} ${count === 1 ? singular : plural}`;
-}
-
-function renderTuiHeader(templateCount: number) {
-  writeTuiLine();
-  renderTuiPanel(
-    'up-template-deps',
-    [
-      `${color.muted('Run')}     ${color.info('Upgrade and validate template dependencies')}`,
-      `${color.muted('Scope')}   ${pluralize(templateCount, 'template')}`,
-      `${color.muted('Report')}  ${path.basename(logFilePath)}`,
-    ],
-    color.heading,
-  );
-}
-
-function renderTuiTemplateHeader({
-  index,
-  total,
-  templateLabel,
-  validationTargetCount,
-  validationTaskCount,
-}: { index: number; total: number; templateLabel: string; validationTargetCount: number; validationTaskCount: number }) {
-  writeTuiLine();
-  writeTuiLine(
-    `${color.info('◆')} ${chalk.bold(templateLabel)} ${color.muted(`${index}/${total}`)}`,
-  );
-  writeTuiLine(
-    `${color.muted('│')} ${pluralize(validationTargetCount, 'target')} · ${pluralize(
-      validationTaskCount,
-      'validation task',
-    )}`,
-  );
 }
 
 function renderTuiTemplateResult({
@@ -302,10 +223,6 @@ function renderTuiRunSummary({ summary, duration, hasFailure }: { summary: RunSu
     ],
     hasFailure ? color.error : color.success,
   );
-}
-
-function formatDuration(durationMs: number) {
-  return `${(durationMs / 1000).toFixed(1)}s`;
 }
 
 function relativeToRepo(targetPath: string) {
@@ -896,7 +813,12 @@ async function main() {
   logMutedLine(`deps validation whitelist: ${depsValidationScriptWhitelist.join(', ')}`);
 
   if (tuiEnabled) {
-    renderTuiHeader(templateDirs.length);
+    renderTuiHeader({
+      title: 'up-template-deps',
+      run: 'Upgrade and validate template dependencies',
+      templateCount: templateDirs.length,
+      report: path.basename(logFilePath),
+    });
   }
 
   if (templateDirs.length === 0) {
@@ -956,8 +878,7 @@ async function main() {
         index: templateIndex + 1,
         total: templateDirs.length,
         templateLabel,
-        validationTargetCount: validationPlan.targets.length,
-        validationTaskCount: templateValidationTaskCount,
+        detail: `${pluralize(validationPlan.targets.length, 'target')} · ${pluralize(templateValidationTaskCount, 'validation task')}`,
       });
     }
 
