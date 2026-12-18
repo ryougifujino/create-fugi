@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
+import { signalProcessTree, useProcessGroups } from './process-tree.ts'
 
 export type UnexpectedExitHandler = (message: string, cause: Error | number) => void
 
@@ -40,6 +41,7 @@ export class ProcessSupervisor {
   spawnPnpmCommand(args: string[], name: string, env: NodeJS.ProcessEnv = {}) {
     const childProcess = spawn(this.#pnpmCommand, args, {
       cwd: this.#cwd,
+      detached: useProcessGroups,
       stdio: 'inherit',
       env: {
         ...process.env,
@@ -58,17 +60,17 @@ export class ProcessSupervisor {
     }
 
     this.#shuttingDown = true
+    // A process group can outlive the pnpm process that started it.
+    const children = [...this.#childProcesses]
     this.#stopPromise = (async () => {
-      for (const childProcess of Array.from(this.#childProcesses)) {
-        childProcess.kill('SIGTERM')
+      for (const childProcess of children) {
+        signalProcessTree(childProcess, 'SIGTERM')
       }
 
       await delay(150)
 
-      for (const childProcess of Array.from(this.#childProcesses)) {
-        if (!childProcess.killed) {
-          childProcess.kill('SIGKILL')
-        }
+      for (const childProcess of children) {
+        signalProcessTree(childProcess, 'SIGKILL')
       }
     })()
 

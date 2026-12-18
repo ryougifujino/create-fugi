@@ -2,6 +2,7 @@ import process from 'node:process'
 import {
   appDir,
   devServerHost,
+  electronBinary,
   electronEntryPath,
   electronEntryWatchIntervalMs,
   electronShutdownGraceMs,
@@ -34,6 +35,7 @@ const supervisor = new ProcessSupervisor({
 
 const electronController = new ElectronController({
   appDir,
+  electronBinary,
   electronEntryPath,
   electronEntryWatchIntervalMs,
   electronShutdownGraceMs,
@@ -42,7 +44,6 @@ const electronController = new ElectronController({
     void shutdown(0)
   },
   onUnexpectedExit: fail,
-  pnpmCommand,
   supervisor,
 })
 
@@ -65,6 +66,8 @@ async function main() {
     searchLimit: portSearchLimit,
     startPort: firstDevServerPort,
   })
+  if (supervisor.isShuttingDown) return
+
   const devServerUrl = `http://${devServerHost}:${rendererPort}`
 
   electronController.setDevServerUrl(devServerUrl)
@@ -82,6 +85,8 @@ async function main() {
     waitForFile(electronEntryPath, waitTimeoutMs),
     waitForDevServer(devServerUrl, waitTimeoutMs),
   ])
+  if (supervisor.isShuttingDown) return
+
   electronController.setElectronEntryMtime(electronEntryStats.mtimeMs)
   electronController.watchElectronEntry()
 

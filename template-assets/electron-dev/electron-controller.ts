@@ -2,22 +2,24 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { unwatchFile, watchFile } from 'node:fs'
 import process from 'node:process'
 import type { ProcessSupervisor, UnexpectedExitHandler } from './process-supervisor.ts'
+import { signalProcessTree, useProcessGroups } from './process-tree.ts'
 
 interface ElectronControllerOptions {
   appDir: string
+  electronBinary: string
   electronEntryPath: string
   electronEntryWatchIntervalMs: number
   electronShutdownGraceMs: number
   log: (message: string) => void
   onStopped: () => void
   onUnexpectedExit: UnexpectedExitHandler
-  pnpmCommand: string
   supervisor: ProcessSupervisor
 }
 
 export class ElectronController {
   #appDir
   #devServerUrl = ''
+  #electronBinary
   #electronEntryPath
   #electronEntryWatchIntervalMs
   #electronProcess: ChildProcess | null = null
@@ -25,7 +27,6 @@ export class ElectronController {
   #log
   #onStopped
   #onUnexpectedExit
-  #pnpmCommand
   #restartAfterExit = false
   #restartTimer: NodeJS.Timeout | null = null
   #supervisor
@@ -33,23 +34,23 @@ export class ElectronController {
 
   constructor({
     appDir,
+    electronBinary,
     electronEntryPath,
     electronEntryWatchIntervalMs,
     electronShutdownGraceMs,
     log,
     onStopped,
     onUnexpectedExit,
-    pnpmCommand,
     supervisor,
   }: ElectronControllerOptions) {
     this.#appDir = appDir
+    this.#electronBinary = electronBinary
     this.#electronEntryPath = electronEntryPath
     this.#electronEntryWatchIntervalMs = electronEntryWatchIntervalMs
     this.#electronShutdownGraceMs = electronShutdownGraceMs
     this.#log = log
     this.#onStopped = onStopped
     this.#onUnexpectedExit = onUnexpectedExit
-    this.#pnpmCommand = pnpmCommand
     this.#supervisor = supervisor
   }
 
@@ -86,8 +87,9 @@ export class ElectronController {
   }
 
   start() {
-    const childProcess = spawn(this.#pnpmCommand, ['exec', 'electron', '.'], {
+    const childProcess = spawn(this.#electronBinary, ['.'], {
       cwd: this.#appDir,
+      detached: useProcessGroups,
       stdio: 'inherit',
       env: {
         ...process.env,
@@ -155,7 +157,8 @@ export class ElectronController {
       return
     }
 
-    if (this.#electronProcess === null) {
+    const currentProcess = this.#electronProcess
+    if (currentProcess === null) {
       this.start()
       return
     }
@@ -165,13 +168,11 @@ export class ElectronController {
     }
 
     this.#restartAfterExit = true
-    this.#electronProcess.kill('SIGTERM')
-
-    const currentElectronProcess = this.#electronProcess
+    signalProcessTree(currentProcess, 'SIGTERM')
 
     setTimeout(() => {
-      if (this.#restartAfterExit && currentElectronProcess !== null && !currentElectronProcess.killed) {
-        currentElectronProcess.kill('SIGKILL')
+      if (this.#electronProcess === currentProcess) {
+        signalProcessTree(currentProcess, 'SIGKILL')
       }
     }, this.#electronShutdownGraceMs).unref()
   }
